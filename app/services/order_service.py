@@ -8,7 +8,7 @@ from app.models import (
 )
 from app.services.recalculation_service import recalculate_plan, _add_history
 
-WEEKDAY_NAMES_RU = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
+WEEKDAY_NAMES_RU = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
 def get_week_start(d: date) -> date:
     return d - timedelta(days=d.weekday())
