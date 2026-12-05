@@ -81,6 +81,8 @@ def set_day_enabled(db: Session, order_id: int, enabled: bool, actor: str = "man
     order = db.query(DayOrder).filter(DayOrder.id == order_id).first()
     if not order:
         raise ValueError("Заявка не найдена")
+    if order.delivery_date < local_today():
+        raise ValueError("Нельзя изменить прошедший день. Он сохранён в истории.")
     if order.status == "sent":
         raise ValueError("Нельзя отключить уже отправленную заявку")
     if order.is_enabled == enabled:
@@ -117,6 +119,8 @@ def update_order_quantities(db: Session, order_id: int, quantities: dict[int, fl
     order = db.query(DayOrder).filter(DayOrder.id == order_id).first()
     if not order:
         raise ValueError("Заявка не найдена")
+    if order.delivery_date < local_today():
+        raise ValueError("Нельзя изменить заявку за прошедший день. Она сохранена в истории.")
     if not order.is_enabled:
         raise ValueError("День отключён. Сначала включите день.")
     if order.status == "sent":
@@ -161,6 +165,8 @@ def confirm_order(db: Session, order_id: int, actor: str = "manager") -> DayOrde
     order = db.query(DayOrder).filter(DayOrder.id == order_id).first()
     if not order:
         raise ValueError("Заявка не найдена")
+    if order.delivery_date < local_today():
+        raise ValueError("Нельзя подтвердить заявку за прошедший день. Она сохранена в истории.")
     if not order.is_enabled:
         raise ValueError("Нельзя подтвердить отключённый день")
     if order.status == "sent":

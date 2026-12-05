@@ -1,6 +1,6 @@
 ﻿from __future__ import annotations
 from sqlalchemy.orm import Session
-from app.models import DayOrder, Product, ORDER_STATUS
+from app.models import DayOrder, Product, ORDER_STATUS, PlanningCondition
 from app.config import settings
 
 def build_gigachat_context(db: Session, order: DayOrder, focus_product_id: int | None = None, question: str = "") -> dict:
@@ -28,6 +28,22 @@ def build_gigachat_context(db: Session, order: DayOrder, focus_product_id: int |
             "calc_note": line.calc_note,
         })
 
+    # active conditions
+    conds = db.query(PlanningCondition).filter(
+        PlanningCondition.weekly_plan_id == order.weekly_plan_id,
+        PlanningCondition.is_active == True,  # noqa: E712
+    ).all()
+    applied_conditions = []
+    for c in conds:
+        if c.delivery_date is None or c.delivery_date == order.delivery_date:
+            applied_conditions.append({
+                "name": c.name,
+                "kind": c.kind,
+                "impact_percent": float(c.impact_percent or 0),
+                "scope": "week" if c.delivery_date is None else "day",
+                "note": c.note,
+            })
+
     context = {
         "point": "Тухачевского, 31",
         "factory": "Часовитина, 10в",
@@ -36,6 +52,7 @@ def build_gigachat_context(db: Session, order: DayOrder, focus_product_id: int |
         "order_version": order.version,
         "needs_review_reason": order.needs_review_reason,
         "question": question,
+        "conditions": applied_conditions,
         "items": lines,
         "data_policy": "real_business_data_allowed" if settings.gigachat_allow_business_data else "synthetic_or_masked_only",
     }

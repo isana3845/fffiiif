@@ -4,7 +4,7 @@ from math import ceil
 from sqlalchemy.orm import Session
 from app.models import (
     Product, WeeklyPlan, DayOrder, OrderLine, OrderHistory,
-    InventoryBatch, SalesHistory, ORDER_STATUS
+    InventoryBatch, SalesHistory, ORDER_STATUS, PlanningCondition
 )
 from app.services.forecast_service import forecast_for_date
 from app.services.inventory_service import get_usable_stock
@@ -53,16 +53,47 @@ def _coverage_end_date(plan_orders: list[DayOrder], order: DayOrder) -> date:
             return d  # exclusive
     return order.delivery_date + timedelta(days=1)
 
-def _forecast_demand_range(db: Session, product: Product, start: date, end_exclusive: date) -> tuple[float, list[dict]]:
+def _condition_multiplier(db: Session, plan_id: int, target_date: date) -> tuple[float, list[dict], float]:
+    conds = db.query(PlanningCondition).filter(
+        PlanningCondition.weekly_plan_id == plan_id,
+        PlanningCondition.is_active == True,  # noqa: E712
+    ).all()
+    total_pct = 0.0
+    applied = []
+    for c in conds:
+        if c.delivery_date is None or c.delivery_date == target_date:
+            total_pct += float(c.impact_percent or 0)
+            applied.append({
+                "name": c.name,
+                "kind": c.kind,
+                "impact_percent": float(c.impact_percent or 0),
+                "date": c.delivery_date.isoformat() if c.delivery_date else None,
+                "note": c.note,
+            })
+    total_pct = max(-90.0, min(300.0, total_pct))
+    mult = 1.0 + (total_pct / 100.0)
+    return mult, applied, total_pct
+
+def _forecast_demand_range(db: Session, product: Product, start: date, end_exclusive: date, plan_id: int | None = None) -> tuple[float, list[dict], list[dict]]:
     total = 0.0
     details = []
+    all_conditions = []
     d = start
     while d < end_exclusive:
         f = forecast_for_date(db, product, d)
-        total += f["demand"]
-        details.append({"date": d.isoformat(), **f})
+        mult = 1.0
+        conds = []
+        pct = 0.0
+        if plan_id is not None:
+            mult, conds, pct = _condition_multiplier(db, plan_id, d)
+        adjusted = round(f["demand"] * mult, 2)
+        total += adjusted
+        details.append({"date": d.isoformat(), **f, "condition_multiplier": mult, "condition_percent": pct, "adjusted_demand": adjusted, "conditions": conds})
+        for c in conds:
+            if c not in all_conditions:
+                all_conditions.append(c)
         d += timedelta(days=1)
-    return round(total, 2), details
+    return round(total, 2), details, all_conditions
 
 def _expired_before(db: Session, product_id: int, on_date: date) -> float:
     batches = db.query(InventoryBatch).filter(InventoryBatch.product_id == product_id).all()
@@ -88,7 +119,8 @@ def calculate_order_recommendations(db: Session, plan: WeeklyPlan, target_order:
         d = plan_start
         while d < target_order.delivery_date:
             f = forecast_for_date(db, product, d)
-            consumed_before += f["demand"]
+            mult, _, _ = _condition_multiplier(db, plan.id, d)
+            consumed_before += f["demand"] * mult
             d += timedelta(days=1)
 
         # Add incoming from previous orders that are actually confirmed/awaiting/sent
@@ -101,7 +133,7 @@ def calculate_order_recommendations(db: Session, plan: WeeklyPlan, target_order:
 
         # Coverage period: target day until next enabled delivery
         coverage_end = _coverage_end_date(plan_orders, target_order)
-        coverage_demand, _details = _forecast_demand_range(db, product, target_order.delivery_date, coverage_end)
+        coverage_demand, _details, applied_conditions = _forecast_demand_range(db, product, target_order.delivery_date, coverage_end, plan_id=plan.id)
 
         safety = 0.0
         # small safety buffer: 10% of coverage, at least 1 if there is demand, rounded
@@ -125,6 +157,9 @@ def calculate_order_recommendations(db: Session, plan: WeeklyPlan, target_order:
             f"Ожидаемый расход до даты: {round(consumed_before,2):g}",
             f"Ожидаемые поступления до даты: {round(incoming_before,2):g}",
         ]
+        if applied_conditions:
+            cond_text = "; ".join([f"{c['name']} ({'+' if c['impact_percent']>=0 else ''}{c['impact_percent']:g}%)" for c in applied_conditions])
+            note_parts.append(f"Условия: {cond_text}")
         if not line:
             line = OrderLine(
                 order_id=target_order.id,

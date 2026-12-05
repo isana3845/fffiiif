@@ -2,6 +2,7 @@
 {% block content %}
 <a class="back-link" href="/week/{{ plan.week_start.isoformat() }}">← Назад к недельному плану</a>
 
+{% set is_past = order.delivery_date < today() %}
 <div class="card">
   <div class="order-header">
     <div class="order-title">
@@ -9,7 +10,9 @@
       <div class="sub">Заявка на поставку в точку «Тухачевского, 31»</div>
     </div>
     <div style="text-align:right;">
-      {% if not order.is_enabled %}
+      {% if is_past %}
+        <span class="badge status-disabled">Прошедший день</span>
+      {% elif not order.is_enabled %}
         <span class="badge status-disabled">День отключён</span>
       {% else %}
         <span class="badge status-{{ order.status }}">{{ status_label(order.status) }}</span>
@@ -47,9 +50,12 @@
   {% if not order.is_enabled %}
     <div class="note">Этот день отключён. Заявка не формируется и не будет отправлена.</div>
   {% endif %}
+  {% if is_past %}
+    <div class="note">Прошедшая дата. Заявка находится в истории: её нельзя отправить или изменить задним числом.</div>
+  {% endif %}
 
   <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-    {% if order.status != 'sent' %}
+    {% if order.status != 'sent' and not is_past %}
     <form method="post" action="/orders/{{ order.id }}/toggle" class="inline-form">
       <input type="hidden" name="enabled" value="{{ '0' if order.is_enabled else '1' }}">
       <button class="btn btn-small" type="submit">{{ "Отключить день" if order.is_enabled else "Включить день" }}</button>
@@ -103,7 +109,7 @@
               {% endif %}
             </td>
             <td class="center">
-              {% if order.is_enabled and order.status != 'sent' %}
+              {% if order.is_enabled and order.status != 'sent' and not is_past %}
                 <input type="number" min="0" step="1" name="qty_{{ p.id }}" value="{{ (l.confirmed_qty if l and l.confirmed_qty is not none else (l.recommended_qty if l else 0))|round(0)|int }}">
               {% else %}
                 {{ (l.confirmed_qty if l and l.confirmed_qty is not none else '—') }}
@@ -141,7 +147,7 @@
       </table>
     </div>
 
-    {% if order.is_enabled and order.status != 'sent' %}
+    {% if order.is_enabled and order.status != 'sent' and not is_past %}
     <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
       <button class="btn" type="submit" formaction="/orders/{{ order.id }}/update" formmethod="post">Сохранить изменения</button>
       <button class="btn btn-primary" type="submit" formaction="/orders/{{ order.id }}/confirm" formmethod="post" name="action" value="accept_recommended">Принять рекомендацию и подтвердить</button>
@@ -154,6 +160,88 @@
       После подтверждения заявка будет ждать автоматической отправки за 2 дня до даты поставки. Если рекомендация изменится позже, потребуется повторная проверка.
     </div>
     {% endif %}
+  </form>
+</div>
+
+<div class="card">
+  <h2>Условия для расчёта</h2>
+  <div class="small" style="margin-bottom:12px;">Добавьте условия, которые влияют на спрос: погода, праздник, акция, мероприятие и т.д. Они учитываются в рекомендациях.</div>
+
+  {% if week_conditions %}
+  <div style="margin-bottom:12px;">
+    <div style="font-weight:600; margin-bottom:6px; color:#4a4a44;">Условия на всю неделю</div>
+    {% for c in week_conditions %}
+      <div class="note info" style="display:flex; justify-content:space-between; gap:10px; align-items:flex-start; margin-top:8px;">
+        <div>
+          <strong>{{ c.name }}</strong>
+          <span class="small">({{ c.kind }}, {{ "%+.0f"|format(c.impact_percent) }}% к прогнозу)</span>
+          {% if c.note %}<div class="small" style="margin-top:4px;">{{ c.note }}</div>{% endif %}
+        </div>
+        <form method="post" action="/conditions/{{ c.id }}/delete" class="inline-form">
+          <input type="hidden" name="order_id" value="{{ order.id }}">
+          <button class="btn btn-small btn-ghost" type="submit">Удалить</button>
+        </form>
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div style="margin-bottom:14px;">
+    <div style="font-weight:600; margin-bottom:6px; color:#4a4a44;">Условия на этот день</div>
+    {% if day_conditions %}
+      {% for c in day_conditions %}
+        <div class="note info" style="display:flex; justify-content:space-between; gap:10px; align-items:flex-start; margin-top:8px;">
+          <div>
+            <strong>{{ c.name }}</strong>
+            <span class="small">({{ c.kind }}, {{ "%+.0f"|format(c.impact_percent) }}% к прогнозу)</span>
+            {% if c.note %}<div class="small" style="margin-top:4px;">{{ c.note }}</div>{% endif %}
+          </div>
+          <form method="post" action="/conditions/{{ c.id }}/delete" class="inline-form">
+            <input type="hidden" name="order_id" value="{{ order.id }}">
+            <button class="btn btn-small btn-ghost" type="submit">Удалить</button>
+          </form>
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="small">Для этого дня отдельных условий нет.</div>
+    {% endif %}
+  </div>
+
+  <form method="post" action="/orders/{{ order.id }}/conditions/add" style="border-top:1px solid #ece5dc; padding-top:14px; margin-top:10px;">
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
+      <div>
+        <label class="small" style="display:block; margin-bottom:4px;">Название</label>
+        <input type="text" name="name" placeholder="Например: Праздник, дождь, акция" required style="width:100%; padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px;">
+      </div>
+      <div>
+        <label class="small" style="display:block; margin-bottom:4px;">Тип</label>
+        <select name="kind" style="width:100%; padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px; background:#fff;">
+          <option value="weather">Погода</option>
+          <option value="holiday">Праздник</option>
+          <option value="event">Мероприятие</option>
+          <option value="promo">Акция</option>
+          <option value="other" selected>Другое</option>
+        </select>
+      </div>
+      <div>
+        <label class="small" style="display:block; margin-bottom:4px;">Влияние на прогноз (%)</label>
+        <input type="number" name="impact_percent" value="10" step="1" style="width:100%; padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px;">
+      </div>
+      <div>
+        <label class="small" style="display:block; margin-bottom:4px;">Применить</label>
+        <select name="scope" style="width:100%; padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px; background:#fff;">
+          <option value="day" selected>Только на этот день</option>
+          <option value="week">На всю неделю</option>
+        </select>
+      </div>
+    </div>
+    <div style="margin-top:10px;">
+      <label class="small" style="display:block; margin-bottom:4px;">Комментарий (необязательно)</label>
+      <input type="text" name="note" placeholder="Короткое пояснение для менеджера" style="width:100%; padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px;">
+    </div>
+    <div style="margin-top:12px;">
+      <button class="btn" type="submit">Добавить условие и пересчитать</button>
+    </div>
   </form>
 </div>
 

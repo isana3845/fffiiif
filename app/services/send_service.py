@@ -38,6 +38,8 @@ def try_send_order(db: Session, order_id: int, actor: str = "scheduler") -> dict
     # refresh/lock-like checks
     if not order.is_enabled:
         return {"ok": False, "reason": "disabled"}
+    if order.delivery_date < local_now().date():
+        return {"ok": False, "reason": "past_date"}
     if order.status == "sent":
         return {"ok": False, "reason": "already_sent"}
     if order.status == "needs_review":

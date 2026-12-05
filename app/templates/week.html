@@ -70,14 +70,17 @@
   </div>
   <div class="day-cards">
     {% for o in orders %}
-    <div class="day-card {% if not o.is_enabled %}disabled{% endif %}">
+    {% set is_past = o.delivery_date < today() %}
+    <div class="day-card {% if not o.is_enabled or is_past %}disabled{% endif %}">
       <div class="top">
         <div>
           <div class="day-name">{{ weekday_names[o.delivery_date.weekday()] }}</div>
           <div class="day-date">{{ o.delivery_date.strftime("%d.%m.%Y") }}</div>
         </div>
         <div>
-          {% if not o.is_enabled %}
+          {% if is_past %}
+            <span class="badge status-disabled">Прошедший день</span>
+          {% elif not o.is_enabled %}
             <span class="badge status-disabled">День отключён</span>
           {% else %}
             <span class="badge status-{{ o.status }}">{{ status_label(o.status) }}</span>
@@ -113,10 +116,13 @@
       {% if o.status == 'sent' %}
         <div class="note info">Заявка отправлена. Изменение задним числом недоступно.</div>
       {% endif %}
+      {% if is_past and o.status != 'sent' %}
+        <div class="note">Прошедшая дата. Заявка сохранена в истории и недоступна для отправки.</div>
+      {% endif %}
 
       <div class="actions">
         <a class="btn btn-small" href="/orders/{{ o.id }}">Открыть заявку</a>
-        {% if o.status != 'sent' %}
+        {% if o.status != 'sent' and not is_past %}
         <form method="post" action="/orders/{{ o.id }}/toggle" class="inline-form">
           <input type="hidden" name="enabled" value="{{ '0' if o.is_enabled else '1' }}">
           <button class="btn btn-small btn-ghost" type="submit">{{ "Отключить день" if o.is_enabled else "Включить день" }}</button>
@@ -155,7 +161,8 @@
             <span class="product-sku">{{ row.product.sku_code }}</span>
           </td>
           {% for cell in row.cells %}
-          <td class="center">
+          {% set cell_past = cell.order.delivery_date < today() %}
+          <td class="center" {% if cell_past %}style="background:#faf8f5; color:#9a948d;"{% endif %}>
             {% if not cell.is_enabled %}
               <span class="muted-cell">—</span>
               <span class="qty-sub">выкл.</span>
@@ -171,6 +178,9 @@
                 {% endif %}
                 {% if cell.order.status == 'needs_review' %}
                   <span class="qty-sub" style="color:#b07a1f;">проверить</span>
+                {% endif %}
+                {% if cell_past %}
+                  <span class="qty-sub">история</span>
                 {% endif %}
               </a>
             {% endif %}

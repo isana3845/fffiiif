@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.database import Base, engine, get_db, SessionLocal
 from app.config import settings
-from app.models import Product, InventoryBatch, SalesHistory, DayOrder, OrderLine, WeeklyPlan, ORDER_STATUS
+from app.models import Product, InventoryBatch, SalesHistory, DayOrder, OrderLine, WeeklyPlan, ORDER_STATUS, PlanningCondition
 from app.services.order_service import (
     ensure_week_plan, get_week_start, local_today, WEEKDAY_NAMES_RU,
     set_day_enabled, update_order_quantities, confirm_order_with_action
@@ -240,6 +240,13 @@ def order_detail(order_id: int, request: Request, db: Session = Depends(get_db))
     history = list(reversed(order.history))  # chronological
     notifications = get_send_notifications(db)
     order_notifications = [n for n in notifications if n["order_id"] == order.id]
+    conditions = db.query(PlanningCondition).filter(
+        PlanningCondition.weekly_plan_id == order.weekly_plan_id,
+        PlanningCondition.is_active == True,  # noqa: E712
+    ).order_by(PlanningCondition.delivery_date.is_(None).desc(), PlanningCondition.delivery_date, PlanningCondition.id).all()
+    # split for display
+    day_conditions = [c for c in conditions if c.delivery_date == order.delivery_date]
+    week_conditions = [c for c in conditions if c.delivery_date is None]
     return templates.TemplateResponse("order_detail.html", {
         "request": request,
         "order": order,
@@ -248,6 +255,8 @@ def order_detail(order_id: int, request: Request, db: Session = Depends(get_db))
         "history": history,
         "weekday_name": WEEKDAY_NAMES_RU[order.delivery_date.weekday()],
         "notifications": order_notifications,
+        "day_conditions": day_conditions,
+        "week_conditions": week_conditions,
     })
 
 @app.post("/orders/{order_id}/toggle")
@@ -304,6 +313,83 @@ async def confirm(order_id: int, request: Request, db: Session = Depends(get_db)
         raise HTTPException(400, str(e))
     plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == order.weekly_plan_id).first()
     return RedirectResponse(url=f"/week/{plan.week_start.isoformat()}", status_code=303)
+
+@app.post("/orders/{order_id}/conditions/add")
+async def add_condition(order_id: int, request: Request, db: Session = Depends(get_db)):
+    order = db.query(DayOrder).filter(DayOrder.id == order_id).first()
+    if not order:
+        raise HTTPException(404, "Заявка не найдена")
+    if order.delivery_date < local_today():
+        raise HTTPException(400, "Нельзя менять условия для прошедшего дня. Он сохранён в истории.")
+    form = await request.form()
+    name = (form.get("name") or "").strip()
+    kind = (form.get("kind") or "other").strip()
+    scope = (form.get("scope") or "day").strip()
+    note = (form.get("note") or "").strip()
+    impact_raw = (form.get("impact_percent") or "0").strip().replace(",", ".")
+    try:
+        impact_percent = float(impact_raw)
+    except ValueError:
+        impact_percent = 0.0
+    if not name:
+        raise HTTPException(400, "Укажите название условия")
+
+    cond = PlanningCondition(
+        weekly_plan_id=order.weekly_plan_id,
+        delivery_date=order.delivery_date if scope == "day" else None,
+        name=name,
+        kind=kind,
+        impact_percent=impact_percent,
+        note=note,
+        is_active=True,
+    )
+    db.add(cond)
+    db.flush()
+
+    # Recalculate affected orders
+    from app.services.recalculation_service import recalculate_plan as _recalc
+    from_date = order.delivery_date if scope == "day" else order.weekly_plan.week_start if order.weekly_plan else order.delivery_date
+    # need plan start
+    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == order.weekly_plan_id).first()
+    start = plan.week_start if plan else order.delivery_date
+    if scope == "week":
+        from_date = start
+    _recalc(db, order.weekly_plan_id, from_date=from_date, reason=f"Добавлено условие: {name}", actor="manager", force_review=True)
+    db.commit()
+    return RedirectResponse(url=f"/orders/{order_id}", status_code=303)
+
+@app.post("/conditions/{condition_id}/delete")
+async def delete_condition(condition_id: int, request: Request, db: Session = Depends(get_db)):
+    cond = db.query(PlanningCondition).filter(PlanningCondition.id == condition_id).first()
+    if not cond:
+        raise HTTPException(404, "Условие не найдено")
+    order_id = None
+    # find an order to redirect back to
+    form = await request.form()
+    order_id = form.get("order_id")
+    if order_id:
+        try:
+            ref_order = db.query(DayOrder).filter(DayOrder.id == int(order_id)).first()
+            if ref_order and ref_order.delivery_date < local_today():
+                # allow deleting only if not trying to change past context; but keep simple
+                pass
+        except Exception:
+            pass
+    plan_id = cond.weekly_plan_id
+    from_date = cond.delivery_date
+    name = cond.name
+    cond.is_active = False
+    db.flush()
+    plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
+    start = from_date or (plan.week_start if plan else None)
+    from app.services.recalculation_service import recalculate_plan as _recalc
+    _recalc(db, plan_id, from_date=start, reason=f"Удалено условие: {name}", actor="manager", force_review=True)
+    db.commit()
+    if order_id:
+        return RedirectResponse(url=f"/orders/{int(order_id)}", status_code=303)
+    if plan:
+        return RedirectResponse(url=f"/week/{plan.week_start.isoformat()}", status_code=303)
+    return RedirectResponse(url="/", status_code=303)
 
 @app.post("/assistant/explain")
 async def assistant_explain(request: Request, db: Session = Depends(get_db)):
