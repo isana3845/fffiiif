@@ -1,0 +1,40 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title or "Умный автозаказ" }}</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div class="brand">
+        <h1>Умный автозаказ</h1>
+        <div class="sub">Тухачевского, 31</div>
+        <div class="meta">Поставка из фабрики: Часовитина, 10в</div>
+      </div>
+    </div>
+    {% block content %}{% endblock %}
+  </div>
+  <script>
+  async function loadExplanation(form, targetId) {
+    const target = document.getElementById(targetId);
+    target.innerHTML = '<div class="ai-answer">Готовлю объяснение…</div>';
+    try {
+      const resp = await fetch('/assistant/explain', { method: 'POST', body: new FormData(form) });
+      const html = await resp.text();
+      target.innerHTML = html;
+    } catch (e) {
+      target.innerHTML = '<div class="ai-answer error">Не удалось получить объяснение. Основные функции автозаказа работают в штатном режиме.</div>';
+    }
+    return false;
+  }
+  function togglePanel(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.style.display = (el.style.display === 'none' || !el.style.display) ? 'block' : 'none';
+  }
+  </script>
+</body>
+</html>

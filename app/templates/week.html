@@ -1,0 +1,200 @@
+﻿{% extends "base.html" %}
+{% block content %}
+
+<div class="card">
+  <div class="week-nav">
+    <a class="btn" href="/week/{{ prev_week }}">← Предыдущая неделя</a>
+    <div class="current">Неделя: {{ plan.week_start.strftime("%d.%m.%Y") }} — {{ (plan.week_start + timedelta(days=6)).strftime("%d.%m.%Y") }}</div>
+    <a class="btn" href="/week/{{ next_week }}">Следующая неделя →</a>
+    <form method="post" action="/week/{{ plan.week_start.isoformat() }}/recalculate" class="inline-form">
+      <button class="btn" type="submit">Пересчитать рекомендации</button>
+    </form>
+  </div>
+
+  <div class="summary-grid">
+    <div class="stat">
+      <div class="label">Заявок всего</div>
+      <div class="value">{{ stats.total_orders }}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Активных дней</div>
+      <div class="value">{{ stats.active_days }}</div>
+    </div>
+    <div class="stat ok">
+      <div class="label">Подтверждено</div>
+      <div class="value">{{ stats.confirmed }}</div>
+    </div>
+    <div class="stat warn">
+      <div class="label">Нужно проверить</div>
+      <div class="value">{{ stats.needs_review }}</div>
+    </div>
+    <div class="stat blue">
+      <div class="label">Ожидают отправки</div>
+      <div class="value">{{ stats.awaiting_send }}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Отправлено</div>
+      <div class="value">{{ stats.sent }}</div>
+    </div>
+    <div class="stat">
+      <div class="label">Общий объём (шт)</div>
+      <div class="value">{{ stats.total_qty }}</div>
+    </div>
+  </div>
+</div>
+
+{% if notifications or sent_warnings %}
+<div class="card">
+  <h2>Требует внимания</h2>
+  <div class="notice-list">
+    {% for n in notifications %}
+      <div class="notice">
+        {{ n.message }}
+        <a href="/orders/{{ n.order_id }}" style="margin-left:8px;">Открыть заявку</a>
+      </div>
+    {% endfor %}
+    {% for w in sent_warnings %}
+      <div class="notice danger">
+        {{ w.message }}
+        <a href="/orders/{{ w.order_id }}" style="margin-left:8px;">Открыть заявку</a>
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="section-title-row">
+    <h2>Заказы на неделю</h2>
+    <div class="small">Все дни включены по умолчанию. Можно отключить день, если поставка не нужна.</div>
+  </div>
+  <div class="day-cards">
+    {% for o in orders %}
+    <div class="day-card {% if not o.is_enabled %}disabled{% endif %}">
+      <div class="top">
+        <div>
+          <div class="day-name">{{ weekday_names[o.delivery_date.weekday()] }}</div>
+          <div class="day-date">{{ o.delivery_date.strftime("%d.%m.%Y") }}</div>
+        </div>
+        <div>
+          {% if not o.is_enabled %}
+            <span class="badge status-disabled">День отключён</span>
+          {% else %}
+            <span class="badge status-{{ o.status }}">{{ status_label(o.status) }}</span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <div class="m-label">Рекомендовано</div>
+          <div class="m-value">{{ totals_by_day[o.id] }} шт</div>
+        </div>
+        <div class="metric">
+          <div class="m-label">Отправка</div>
+          <div class="m-value" style="font-size:14px; font-weight:600; margin-top:4px;">
+            {% if o.is_enabled and o.status not in ['sent','cancelled'] %}
+              {{ (o.delivery_date - timedelta(days=2)).strftime("%d.%m.%Y") }}
+            {% elif o.status == 'sent' %}
+              Отправлено
+            {% else %}
+              —
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      {% if o.status == 'needs_review' %}
+        <div class="note warn">Есть изменения в расчёте. Проверьте количество и подтвердите заявку.</div>
+      {% endif %}
+      {% if o.status == 'send_error' %}
+        <div class="note danger">Не удалось отправить заявку. Проверьте данные и подтвердите снова.</div>
+      {% endif %}
+      {% if o.status == 'sent' %}
+        <div class="note info">Заявка отправлена. Изменение задним числом недоступно.</div>
+      {% endif %}
+
+      <div class="actions">
+        <a class="btn btn-small" href="/orders/{{ o.id }}">Открыть заявку</a>
+        {% if o.status != 'sent' %}
+        <form method="post" action="/orders/{{ o.id }}/toggle" class="inline-form">
+          <input type="hidden" name="enabled" value="{{ '0' if o.is_enabled else '1' }}">
+          <button class="btn btn-small btn-ghost" type="submit">{{ "Отключить день" if o.is_enabled else "Включить день" }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="section-title-row">
+    <h2>Недельная сводка по товарам</h2>
+    <div class="small">Количество по дням. Для подтверждённых заявок показывается согласованное количество.</div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Товар</th>
+          {% for o in orders %}
+          <th class="center day-header">
+            {{ weekday_names[o.delivery_date.weekday()][:2] }}
+            <span class="date">{{ o.delivery_date.strftime("%d.%m") }}</span>
+          </th>
+          {% endfor %}
+          <th class="center">Итого</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in grid %}
+        <tr>
+          <td class="product-name">
+            {{ row.product.name }}
+            <span class="product-sku">{{ row.product.sku_code }}</span>
+          </td>
+          {% for cell in row.cells %}
+          <td class="center">
+            {% if not cell.is_enabled %}
+              <span class="muted-cell">—</span>
+              <span class="qty-sub">выкл.</span>
+            {% else %}
+              <a href="/orders/{{ cell.order.id }}" style="text-decoration:none; color:inherit;">
+                {% if cell.qty is not none %}
+                  <span class="qty {% if cell.order.status == 'needs_review' and cell.confirmed is not none and cell.confirmed != cell.recommended %}qty-changed{% endif %}">{{ cell.qty }}</span>
+                {% else %}
+                  <span class="muted-cell">0</span>
+                {% endif %}
+                {% if cell.confirmed is not none and cell.confirmed != cell.recommended %}
+                  <span class="qty-sub">рек. {{ cell.recommended }}</span>
+                {% endif %}
+                {% if cell.order.status == 'needs_review' %}
+                  <span class="qty-sub" style="color:#b07a1f;">проверить</span>
+                {% endif %}
+              </a>
+            {% endif %}
+          </td>
+          {% endfor %}
+          <td class="center"><strong>{{ row.total }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <th>Итого</th>
+          {% for o in orders %}
+            <th class="center">{{ totals_by_day[o.id] if o.is_enabled else "—" }}</th>
+          {% endfor %}
+          <th class="center">{{ grand_total }}</th>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+
+<div class="footer-note">
+  Планирование на 7 дней вперёд. Подтверждённые заявки отправляются автоматически за 2 дня до поставки.
+</div>
+
+{% endblock %}

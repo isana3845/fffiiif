@@ -1,0 +1,191 @@
+﻿{% extends "base.html" %}
+{% block content %}
+<a class="back-link" href="/week/{{ plan.week_start.isoformat() }}">← Назад к недельному плану</a>
+
+<div class="card">
+  <div class="order-header">
+    <div class="order-title">
+      <h2>{{ weekday_name }}, {{ order.delivery_date.strftime("%d.%m.%Y") }}</h2>
+      <div class="sub">Заявка на поставку в точку «Тухачевского, 31»</div>
+    </div>
+    <div style="text-align:right;">
+      {% if not order.is_enabled %}
+        <span class="badge status-disabled">День отключён</span>
+      {% else %}
+        <span class="badge status-{{ order.status }}">{{ status_label(order.status) }}</span>
+      {% endif %}
+      <div class="small" style="margin-top:8px;">Плановая отправка: {{ (order.delivery_date - timedelta(days=2)).strftime("%d.%m.%Y") }}</div>
+    </div>
+  </div>
+
+  {% for n in notifications %}
+    <div class="notice" style="margin-bottom:10px;">{{ n.message }}</div>
+  {% endfor %}
+
+  {% if order.status == 'needs_review' %}
+    <div class="note warn">
+      <strong>Нужно проверить заявку.</strong>
+      {% if order.needs_review_reason %} {{ order.needs_review_reason }}{% else %} Рекомендации изменились после пересчёта.{% endif %}
+      <div style="margin-top:8px;">
+        <button class="ai-toggle" type="button" onclick="togglePanel('change-explain')">Почему изменилось?</button>
+      </div>
+      <div id="change-explain" style="display:none;" class="ai-panel">
+        <form onsubmit="loadExplanation(this, 'change-explain-result'); return false;">
+          <input type="hidden" name="order_id" value="{{ order.id }}">
+          <input type="hidden" name="mode" value="change">
+          <button class="btn btn-small" type="submit">Показать объяснение</button>
+        </form>
+        <div id="change-explain-result"></div>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if order.status == 'sent' %}
+    <div class="note info">Эта заявка уже отправлена. Изменение задним числом недоступно. Если нужен другой объём, используйте новую корректирующую заявку на следующую дату.</div>
+  {% endif %}
+
+  {% if not order.is_enabled %}
+    <div class="note">Этот день отключён. Заявка не формируется и не будет отправлена.</div>
+  {% endif %}
+
+  <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    {% if order.status != 'sent' %}
+    <form method="post" action="/orders/{{ order.id }}/toggle" class="inline-form">
+      <input type="hidden" name="enabled" value="{{ '0' if order.is_enabled else '1' }}">
+      <button class="btn btn-small" type="submit">{{ "Отключить день" if order.is_enabled else "Включить день" }}</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="section-title-row">
+    <h2>Товары в заявке</h2>
+    <div class="small">Можно изменить количество и подтвердить заявку. После изменения предыдущих дней рекомендации пересчитываются автоматически.</div>
+  </div>
+
+  <form method="post" id="order-form">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Товар</th>
+            <th class="center">Прогноз</th>
+            <th class="center">Пригодный остаток</th>
+            <th class="center">Уже ожидается</th>
+            <th class="center">Рекомендация</th>
+            <th class="center">Согласованное кол-во</th>
+            <th class="center">Отправлено</th>
+            <th>Пояснение</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in lines %}
+          {% set p = row.product %}
+          {% set l = row.line %}
+          <tr>
+            <td class="product-name">
+              {{ p.name }}
+              <span class="product-sku">{{ p.sku_code }} · срок годности {{ p.shelf_life_days }} дн.</span>
+            </td>
+            <td class="center">{{ (l.forecast_demand if l else 0)|round(0)|int }}</td>
+            <td class="center">
+              {{ (l.usable_stock if l else 0)|round(0)|int }}
+              {% if l and l.expired_stock > 0 %}
+                <span class="qty-sub" style="color:#b05d53;">просрочено: {{ l.expired_stock|round(0)|int }}</span>
+              {% endif %}
+            </td>
+            <td class="center">{{ (l.expected_incoming if l else 0)|round(0)|int }}</td>
+            <td class="center">
+              <span class="qty">{{ (l.recommended_qty if l else 0)|round(0)|int }}</span>
+              {% if l and l.confirmed_qty is not none and (l.confirmed_qty|int) != (l.recommended_qty|int) %}
+                <span class="qty-sub qty-changed">было согласовано: {{ l.confirmed_qty|round(0)|int }}</span>
+              {% endif %}
+            </td>
+            <td class="center">
+              {% if order.is_enabled and order.status != 'sent' %}
+                <input type="number" min="0" step="1" name="qty_{{ p.id }}" value="{{ (l.confirmed_qty if l and l.confirmed_qty is not none else (l.recommended_qty if l else 0))|round(0)|int }}">
+              {% else %}
+                {{ (l.confirmed_qty if l and l.confirmed_qty is not none else '—') }}
+              {% endif %}
+            </td>
+            <td class="center">{{ (l.sent_qty|round(0)|int) if l and l.sent_qty is not none else "—" }}</td>
+            <td>
+              <div class="reason-line">{{ l.calc_note if l else "" }}</div>
+              <div class="ai-actions">
+                <button class="ai-toggle" type="button" onclick="togglePanel('ai-{{ p.id }}')">Почему столько?</button>
+                <button class="ai-toggle" type="button" onclick="togglePanel('risk-{{ p.id }}')">Объяснить риск</button>
+              </div>
+              <div id="ai-{{ p.id }}" style="display:none;" class="ai-panel">
+                <form onsubmit="loadExplanation(this, 'ai-result-{{ p.id }}'); return false;">
+                  <input type="hidden" name="order_id" value="{{ order.id }}">
+                  <input type="hidden" name="product_id" value="{{ p.id }}">
+                  <input type="hidden" name="mode" value="recommendation">
+                  <button class="btn btn-small" type="submit">Получить объяснение</button>
+                </form>
+                <div id="ai-result-{{ p.id }}"></div>
+              </div>
+              <div id="risk-{{ p.id }}" style="display:none;" class="ai-panel">
+                <form onsubmit="loadExplanation(this, 'risk-result-{{ p.id }}'); return false;">
+                  <input type="hidden" name="order_id" value="{{ order.id }}">
+                  <input type="hidden" name="product_id" value="{{ p.id }}">
+                  <input type="hidden" name="mode" value="risk">
+                  <button class="btn btn-small" type="submit">Показать риски</button>
+                </form>
+                <div id="risk-result-{{ p.id }}"></div>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if order.is_enabled and order.status != 'sent' %}
+    <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+      <button class="btn" type="submit" formaction="/orders/{{ order.id }}/update" formmethod="post">Сохранить изменения</button>
+      <button class="btn btn-primary" type="submit" formaction="/orders/{{ order.id }}/confirm" formmethod="post" name="action" value="accept_recommended">Принять рекомендацию и подтвердить</button>
+      {% if order.status == 'needs_review' %}
+      <button class="btn" type="submit" formaction="/orders/{{ order.id }}/confirm" formmethod="post" name="action" value="keep_previous">Оставить прежнее количество и подтвердить</button>
+      {% endif %}
+      <button class="btn" type="submit" formaction="/orders/{{ order.id }}/confirm" formmethod="post" name="action" value="custom">Подтвердить с моими количествами</button>
+    </div>
+    <div class="small" style="margin-top:10px;">
+      После подтверждения заявка будет ждать автоматической отправки за 2 дня до даты поставки. Если рекомендация изменится позже, потребуется повторная проверка.
+    </div>
+    {% endif %}
+  </form>
+</div>
+
+<div class="card">
+  <h2>Вопрос по заявке</h2>
+  <div class="small" style="margin-bottom:10px;">Можно спросить, например: «Почему на среду так мало?» или «Что будет, если оставить прежнее количество?»</div>
+  <form onsubmit="loadExplanation(this, 'question-result'); return false;">
+    <input type="hidden" name="order_id" value="{{ order.id }}">
+    <input type="hidden" name="mode" value="recommendation">
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <input type="text" name="question" placeholder="Ваш вопрос по этой заявке" style="flex:1; min-width:240px; padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px;">
+      <button class="btn" type="submit">Спросить</button>
+    </div>
+  </form>
+  <div id="question-result"></div>
+</div>
+
+<div class="card">
+  <h2>История изменений</h2>
+  {% if history %}
+  <ul class="history-list">
+    {% for h in history %}
+    <li>
+      <div class="history-meta">{{ h.created_at.strftime("%d.%m.%Y %H:%M") }} · {{ "Менеджер" if h.actor == "manager" else "Система" }}</div>
+      <div class="history-action">{{ h.action }}</div>
+      <div>{{ h.details }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="small">История пока пуста.</div>
+  {% endif %}
+</div>
+
+{% endblock %}
