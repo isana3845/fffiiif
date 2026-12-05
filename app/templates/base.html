@@ -1,10 +1,13 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ title or "Умный автозаказ" }}</title>
-  <link rel="stylesheet" href="/static/css/style.css">
+  <link rel="stylesheet" href="/static/css/style.css?v=dark1">
+  <script>
+    (function(){ try { if (localStorage.getItem('theme') === 'dark') document.documentElement.setAttribute('data-theme','dark'); } catch(e) {} })();
+  </script>
 </head>
 <body>
   <div class="container">
@@ -14,10 +17,35 @@
         <div class="sub">Тухачевского, 31</div>
         <div class="meta">Поставка из фабрики: Часовитина, 10в</div>
       </div>
+      <div class="theme-toggle">
+        <button class="btn btn-small" type="button" id="themeToggle" onclick="toggleTheme()">Тёмная тема</button>
+      </div>
     </div>
     {% block content %}{% endblock %}
   </div>
   <script>
+  (function() {
+    const saved = localStorage.getItem('theme');
+    if (saved === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+  })();
+  function applyThemeLabel() {
+    const btn = document.getElementById('themeToggle');
+    if (!btn) return;
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    btn.textContent = dark ? 'Светлая тема' : 'Тёмная тема';
+  }
+  function toggleTheme() {
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    if (dark) {
+      document.documentElement.removeAttribute('data-theme');
+      localStorage.setItem('theme', 'light');
+    } else {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      localStorage.setItem('theme', 'dark');
+    }
+    applyThemeLabel();
+  }
+  document.addEventListener('DOMContentLoaded', applyThemeLabel);
   async function loadExplanation(form, targetId) {
     const target = document.getElementById(targetId);
     target.innerHTML = '<div class="ai-answer">Готовлю объяснение…</div>';
