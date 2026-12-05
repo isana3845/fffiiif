@@ -2,9 +2,11 @@
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from fastapi import FastAPI, Request, Depends, Form, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy.orm import Session
 
 from app.database import Base, engine, get_db, SessionLocal
@@ -24,6 +26,28 @@ app = FastAPI(title=settings.app_name)
 BASE_DIR = Path(__file__).resolve().parent
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    # Keep JSON for explicit internal API calls, but show friendly page for browser navigation.
+    accept = (request.headers.get("accept") or "")
+    if request.url.path.startswith("/internal/") and "text/html" not in accept:
+        return JSONResponse({"ok": False, "detail": exc.detail}, status_code=exc.status_code)
+    back_url = request.headers.get("referer") or "/"
+    title = "Страница не найдена" if exc.status_code == 404 else "Не удалось выполнить действие"
+    message = str(exc.detail) if exc.detail else "Произошла ошибка."
+    return templates.TemplateResponse("error.html", {"request": request, "title": title, "message": message, "back_url": back_url}, status_code=exc.status_code)
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    back_url = request.headers.get("referer") or "/"
+    return templates.TemplateResponse("error.html", {"request": request, "title": "Проверьте данные", "message": "Не удалось обработать запрос. Проверьте введённые данные и попробуйте снова.", "back_url": back_url}, status_code=400)
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    back_url = request.headers.get("referer") or "/"
+    return templates.TemplateResponse("error.html", {"request": request, "title": "Что-то пошло не так", "message": "Произошла непредвиденная ошибка. Попробуйте вернуться назад и повторить действие.", "back_url": back_url}, status_code=500)
+
 
 def _status_label(status: str) -> str:
     return ORDER_STATUS.get(status, status)
@@ -325,7 +349,17 @@ def send_now(order_id: int, db: Session = Depends(get_db)):
     return RedirectResponse(url=f"/week/{plan.week_start.isoformat()}", status_code=303)
 
 @app.post("/internal/run-send-check")
-def run_send_check(db: Session = Depends(get_db)):
+def run_send_check(request: Request, db: Session = Depends(get_db)):
     # for demo/testing
     results = check_and_send_due_orders(db)
+    accept = (request.headers.get("accept") or "")
+    if "text/html" in accept:
+        msg = f"Проверка выполнена. Обработано заявок: {len(results)}."
+        return templates.TemplateResponse("error.html", {"request": request, "title": "Проверка отправок", "message": msg, "back_url": request.headers.get("referer") or "/"})
     return {"results": results}
+
+@app.get("/internal/run-send-check", response_class=HTMLResponse)
+def run_send_check_page(request: Request, db: Session = Depends(get_db)):
+    results = check_and_send_due_orders(db)
+    msg = f"Проверка выполнена. Обработано заявок: {len(results)}."
+    return templates.TemplateResponse("error.html", {"request": request, "title": "Проверка отправок", "message": msg, "back_url": request.headers.get("referer") or "/"})
