@@ -108,7 +108,7 @@ def set_day_enabled(db: Session, order_id: int, enabled: bool, actor: str = "man
     # Recalculate subsequent days because incoming changed
     recalculate_plan(db, order.weekly_plan_id, from_date=order.delivery_date + timedelta(days=1),
                      reason=f"Изменён статус дня {order.delivery_date.isoformat()} ({'включён' if enabled else 'отключён'})",
-                     actor=actor)
+                     actor=actor, force_review=True)
     db.commit()
     db.refresh(order)
     return order
@@ -152,7 +152,7 @@ def update_order_quantities(db: Session, order_id: int, quantities: dict[int, fl
     # Recalculate subsequent orders
     recalculate_plan(db, order.weekly_plan_id, from_date=order.delivery_date + timedelta(days=1),
                      reason=f"Изменены количества в заявке на {order.delivery_date.isoformat()}",
-                     actor=actor)
+                     actor=actor, force_review=True)
     db.commit()
     db.refresh(order)
     return order
@@ -192,7 +192,7 @@ def confirm_order(db: Session, order_id: int, actor: str = "manager") -> DayOrde
     db.flush()
     recalculate_plan(db, order.weekly_plan_id, from_date=order.delivery_date + timedelta(days=1),
                      reason=f"Подтверждена заявка на {order.delivery_date.isoformat()}",
-                     actor=actor)
+                     actor=actor, force_review=True)
     db.commit()
     db.refresh(order)
     return order

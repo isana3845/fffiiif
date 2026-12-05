@@ -141,11 +141,13 @@ def calculate_order_recommendations(db: Session, plan: WeeklyPlan, target_order:
         line.safety_stock = float(safety)
         line.calc_note = " | ".join(note_parts)
 
-def recalculate_plan(db: Session, plan_id: int, from_date: date | None = None, reason: str = "Плановый пересчёт", actor: str = "system") -> dict:
+def recalculate_plan(db: Session, plan_id: int, from_date: date | None = None, reason: str = "Плановый пересчёт", actor: str = "system", force_review: bool = False) -> dict:
     """
     Recalculate recommendations for all orders on/after from_date.
     If a previously confirmed/awaiting_send order gets a different recommendation,
     mark it as needs_review but DO NOT overwrite confirmed_qty.
+    If force_review is True, all affected subsequent active orders are marked as needs_review
+    (used when a previous order was changed).
     Sent orders are not changed; we only record warning in subsequent orders' notes/history.
     """
     plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == plan_id).first()
@@ -188,38 +190,53 @@ def recalculate_plan(db: Session, plan_id: int, from_date: date | None = None, r
                 pname = next((p.name for p in products if p.id == line.product_id), f"SKU {line.product_id}")
                 diffs.append({"product": pname, "old": old, "new": new})
 
-        if diffs:
-            diff_text = "; ".join([f"{d['product']}: {d['old']:g} -> {d['new']:g}" for d in diffs])
-            if order.status in ("confirmed", "awaiting_send"):
+        diff_text = "; ".join([f"{d['product']}: {d['old']:g} -> {d['new']:g}" for d in diffs]) if diffs else ""
+        must_review = bool(diffs) or force_review
+
+        if must_review:
+            if order.status in ("confirmed", "awaiting_send", "send_error"):
+                old_status = order.status
                 order.status = "needs_review"
-                order.needs_review_reason = f"Пересчитано: {reason}. Изменились рекомендации ({diff_text})"
+                reason_tail = f" Изменения: {diff_text}." if diff_text else " Рекомендации проверены после изменения предыдущей заявки."
+                order.needs_review_reason = f"Пересчитано: {reason}.{reason_tail}"
                 order.version += 1  # new version requires reconfirmation
                 order.send_key = None
                 order.send_scheduled_at = None
                 _add_history(db, order, "recalculated_needs_review",
-                             f"Причина: {reason}. Изменения: {diff_text}. Требуется повторное подтверждение.",
+                             f"Причина: {reason}.{reason_tail} Требуется повторное подтверждение.",
                              actor=actor, version=order.version)
-                changed.append({"order_id": order.id, "date": order.delivery_date.isoformat(), "status": order.status, "diffs": diffs})
-            elif order.status == "send_error":
-                order.status = "needs_review"
-                order.needs_review_reason = f"Пересчитано после ошибки отправки: {reason}. {diff_text}"
-                order.version += 1
-                order.send_key = None
-                order.send_scheduled_at = None
-                _add_history(db, order, "recalculated_needs_review",
-                             f"Причина: {reason}. Изменения: {diff_text}.", actor=actor, version=order.version)
                 changed.append({"order_id": order.id, "date": order.delivery_date.isoformat(), "status": order.status, "diffs": diffs})
             else:
-                # draft / pending_confirmation / needs_review - just update recommendations
-                if order.status == "draft":
-                    order.status = "pending_confirmation"
-                # keep needs_review if already
-                _add_history(db, order, "recalculated",
-                             f"Причина: {reason}. Обновлены рекомендации: {diff_text}",
-                             actor=actor, version=order.version)
-                changed.append({"order_id": order.id, "date": order.delivery_date.isoformat(), "status": order.status, "diffs": diffs})
+                # draft / pending_confirmation / needs_review - mark as needs_review when forced by previous change
+                if force_review and order.status in ("pending_confirmation", "draft"):
+                    order.status = "needs_review"
+                    reason_tail = f" Изменения: {diff_text}." if diff_text else " Изменилась предыдущая заявка, проверьте эту заявку."
+                    order.needs_review_reason = f"Требуется проверка: {reason}.{reason_tail}"
+                    order.send_key = None
+                    order.send_scheduled_at = None
+                    _add_history(db, order, "marked_needs_review",
+                                 f"Причина: {reason}.{reason_tail}",
+                                 actor=actor, version=order.version)
+                    changed.append({"order_id": order.id, "date": order.delivery_date.isoformat(), "status": order.status, "diffs": diffs})
+                else:
+                    # already needs_review or no force - just update recommendations/history
+                    if order.status == "draft":
+                        order.status = "pending_confirmation"
+                    if diffs:
+                        _add_history(db, order, "recalculated",
+                                     f"Причина: {reason}. Обновлены рекомендации: {diff_text}",
+                                     actor=actor, version=order.version)
+                        changed.append({"order_id": order.id, "date": order.delivery_date.isoformat(), "status": order.status, "diffs": diffs})
+                    elif force_review and order.status == "needs_review":
+                        # ensure reason reflects latest upstream change
+                        reason_tail = " Изменилась предыдущая заявка, проверьте эту заявку."
+                        order.needs_review_reason = f"Требуется проверка: {reason}.{reason_tail}"
+                        _add_history(db, order, "marked_needs_review",
+                                     f"Причина: {reason}.{reason_tail}",
+                                     actor=actor, version=order.version)
+                        changed.append({"order_id": order.id, "date": order.delivery_date.isoformat(), "status": order.status, "diffs": diffs})
         else:
-            # No diff; but if pending draft ensure pending_confirmation
+            # No diff and not forced
             if order.status == "draft":
                 order.status = "pending_confirmation"
 

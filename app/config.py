@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     gigachat_enabled: bool = False
     gigachat_credentials: str = ""
     gigachat_scope: str = "GIGACHAT_API_PERS"
-    gigachat_model: str = "GigaChat"
+    gigachat_model: str = "GigaChat-2"
     gigachat_timeout: int = 30
     gigachat_max_retries: int = 2
     gigachat_verify_ssl_certs: bool = True
