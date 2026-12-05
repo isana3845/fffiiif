@@ -148,6 +148,10 @@
     </div>
 
     {% if order.is_enabled and order.status != 'sent' and not is_past %}
+    <div style="margin-top:16px;">
+      <label class="small" style="display:block; margin-bottom:6px;">Комментарий к изменению (необязательно)</label>
+      <input type="text" name="comment" placeholder="Например: увеличили из-за акции или погодного прогноза" style="width:100%; max-width:720px; padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px;">
+    </div>
     <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
       <button class="btn" type="submit" formaction="/orders/{{ order.id }}/update" formmethod="post">Сохранить изменения</button>
       <button class="btn btn-primary" type="submit" formaction="/orders/{{ order.id }}/confirm" formmethod="post" name="action" value="accept_recommended">Принять рекомендацию и подтвердить</button>

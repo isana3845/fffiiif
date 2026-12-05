@@ -115,7 +115,7 @@ def set_day_enabled(db: Session, order_id: int, enabled: bool, actor: str = "man
     db.refresh(order)
     return order
 
-def update_order_quantities(db: Session, order_id: int, quantities: dict[int, float], actor: str = "manager") -> DayOrder:
+def update_order_quantities(db: Session, order_id: int, quantities: dict[int, float], actor: str = "manager", comment: str = "") -> DayOrder:
     order = db.query(DayOrder).filter(DayOrder.id == order_id).first()
     if not order:
         raise ValueError("Заявка не найдена")
@@ -150,7 +150,10 @@ def update_order_quantities(db: Session, order_id: int, quantities: dict[int, fl
     order.send_key = None
     order.send_scheduled_at = make_send_scheduled_at(order.delivery_date)
     order.updated_at = datetime.utcnow()
-    _add_history(db, order, "quantities_updated", "Изменены количества: " + "; ".join(changes), actor=actor)
+    details = "Изменены количества: " + "; ".join(changes)
+    if comment and comment.strip():
+        details += f" | Комментарий менеджера: {comment.strip()}"
+    _add_history(db, order, "quantities_updated", details, actor=actor)
 
     db.flush()
     # Recalculate subsequent orders
@@ -203,7 +206,7 @@ def confirm_order(db: Session, order_id: int, actor: str = "manager") -> DayOrde
     db.refresh(order)
     return order
 
-def confirm_order_with_action(db: Session, order_id: int, action: str, quantities: dict[int, float] | None = None, actor: str = "manager") -> DayOrder:
+def confirm_order_with_action(db: Session, order_id: int, action: str, quantities: dict[int, float] | None = None, actor: str = "manager", comment: str = "") -> DayOrder:
     """
     action: accept_recommended | keep_previous | custom
     """
@@ -218,13 +221,19 @@ def confirm_order_with_action(db: Session, order_id: int, action: str, quantitie
     if action == "accept_recommended":
         for line in order.lines:
             line.confirmed_qty = float(line.recommended_qty)
-        _add_history(db, order, "decision_accept_recommended", "Менеджер принял новую рекомендацию.", actor=actor)
+        details = "Менеджер принял новую рекомендацию."
+        if comment and comment.strip():
+            details += f" Комментарий: {comment.strip()}"
+        _add_history(db, order, "decision_accept_recommended", details, actor=actor)
     elif action == "keep_previous":
         # keep existing confirmed_qty as is; if none, fall back to recommended
         for line in order.lines:
             if line.confirmed_qty is None:
                 line.confirmed_qty = float(line.recommended_qty)
-        _add_history(db, order, "decision_keep_previous", "Менеджер оставил прежнее количество.", actor=actor)
+        details = "Менеджер оставил прежнее количество."
+        if comment and comment.strip():
+            details += f" Комментарий: {comment.strip()}"
+        _add_history(db, order, "decision_keep_previous", details, actor=actor)
     elif action == "custom":
         if not quantities:
             raise ValueError("Не указаны количества")
@@ -234,7 +243,10 @@ def confirm_order_with_action(db: Session, order_id: int, action: str, quantitie
                 if v < 0:
                     raise ValueError("Количество не может быть отрицательным")
                 line.confirmed_qty = v
-        _add_history(db, order, "decision_custom", "Менеджер задал собственные количества.", actor=actor)
+        details = "Менеджер задал собственные количества."
+        if comment and comment.strip():
+            details += f" Комментарий: {comment.strip()}"
+        _add_history(db, order, "decision_custom", details, actor=actor)
     else:
         raise ValueError("Неизвестное действие")
 

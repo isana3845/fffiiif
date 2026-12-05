@@ -284,8 +284,9 @@ async def update_qty(order_id: int, request: Request, db: Session = Depends(get_
                 quantities[line.product_id] = float(val) if val != "" else 0.0
             except ValueError:
                 quantities[line.product_id] = 0.0
+    comment = (form.get("comment") or "").strip()
     try:
-        update_order_quantities(db, order_id, quantities, actor="manager")
+        update_order_quantities(db, order_id, quantities, actor="manager", comment=comment)
     except ValueError as e:
         raise HTTPException(400, str(e))
     plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == order.weekly_plan_id).first()
@@ -307,8 +308,9 @@ async def confirm(order_id: int, request: Request, db: Session = Depends(get_db)
                     quantities[line.product_id] = float(form.get(key) or 0)
                 except ValueError:
                     quantities[line.product_id] = 0.0
+    comment = (form.get("comment") or "").strip()
     try:
-        confirm_order_with_action(db, order_id, action=action, quantities=quantities if action == "custom" else None, actor="manager")
+        confirm_order_with_action(db, order_id, action=action, quantities=quantities if action == "custom" else None, actor="manager", comment=comment)
     except ValueError as e:
         raise HTTPException(400, str(e))
     plan = db.query(WeeklyPlan).filter(WeeklyPlan.id == order.weekly_plan_id).first()
