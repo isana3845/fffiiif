@@ -1,7 +1,7 @@
 ﻿from __future__ import annotations
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from fastapi import FastAPI, Request, Depends, Form, HTTPException
+from fastapi import FastAPI, Request, Depends, Form, HTTPException, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -21,6 +21,7 @@ from app.services.scheduler_service import start_scheduler, shutdown_scheduler
 from app.services.send_service import get_send_notifications, check_and_send_due_orders
 from app.services.gigachat_service import explain as gigachat_explain, is_enabled as gigachat_is_enabled
 from app.services.gigachat_context import build_gigachat_context
+from app.services.import_service import import_sales_history, import_inventory
 
 app = FastAPI(title=settings.app_name)
 BASE_DIR = Path(__file__).resolve().parent
@@ -392,6 +393,47 @@ async def delete_condition(condition_id: int, request: Request, db: Session = De
     if plan:
         return RedirectResponse(url=f"/week/{plan.week_start.isoformat()}", status_code=303)
     return RedirectResponse(url="/", status_code=303)
+
+@app.get("/import", response_class=HTMLResponse)
+def import_page(request: Request, db: Session = Depends(get_db)):
+    products = db.query(Product).filter(Product.is_active == True).order_by(Product.id).all()  # noqa: E712
+    return templates.TemplateResponse("import.html", {"request": request, "products": products, "result": None})
+
+@app.post("/import/sales", response_class=HTMLResponse)
+async def import_sales(request: Request, db: Session = Depends(get_db), file: UploadFile = File(...), mode: str = Form("replace")):
+    content = await file.read()
+    try:
+        result = import_sales_history(db, file.filename or "sales.csv", content, mode=mode)
+    except ValueError as e:
+        result = {"ok": False, "error": str(e), "imported": 0}
+    except Exception:
+        result = {"ok": False, "error": "Не удалось обработать файл. Проверьте формат и колонки.", "imported": 0}
+    if result.get("ok"):
+        plans = db.query(WeeklyPlan).all()
+        for plan in plans:
+            recalculate_plan(db, plan.id, from_date=plan.week_start, reason="Обновлены данные продаж (импорт)", actor="manager", force_review=False)
+        db.commit()
+    products = db.query(Product).filter(Product.is_active == True).order_by(Product.id).all()  # noqa: E712
+    result["kind"] = "sales"
+    return templates.TemplateResponse("import.html", {"request": request, "products": products, "result": result})
+
+@app.post("/import/inventory", response_class=HTMLResponse)
+async def import_inventory_route(request: Request, db: Session = Depends(get_db), file: UploadFile = File(...), mode: str = Form("replace")):
+    content = await file.read()
+    try:
+        result = import_inventory(db, file.filename or "inventory.csv", content, mode=mode)
+    except ValueError as e:
+        result = {"ok": False, "error": str(e), "imported": 0}
+    except Exception:
+        result = {"ok": False, "error": "Не удалось обработать файл. Проверьте формат и колонки.", "imported": 0}
+    if result.get("ok"):
+        plans = db.query(WeeklyPlan).all()
+        for plan in plans:
+            recalculate_plan(db, plan.id, from_date=plan.week_start, reason="Обновлены остатки (импорт)", actor="manager", force_review=False)
+        db.commit()
+    products = db.query(Product).filter(Product.is_active == True).order_by(Product.id).all()  # noqa: E712
+    result["kind"] = "inventory"
+    return templates.TemplateResponse("import.html", {"request": request, "products": products, "result": result})
 
 @app.post("/assistant/explain")
 async def assistant_explain(request: Request, db: Session = Depends(get_db)):

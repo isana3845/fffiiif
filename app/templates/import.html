@@ -1,0 +1,96 @@
+﻿{% extends "base.html" %}
+{% block content %}
+<a class="back-link" href="/">← На главную</a>
+
+<div class="card">
+  <h2>Загрузка данных</h2>
+  <div class="small" style="margin-bottom:10px;">
+    Можно загрузить свои данные в формате CSV или Excel (.xlsx). После загрузки рекомендации пересчитываются.
+  </div>
+  <div class="note info">
+    Поддерживаются файлы CSV и XLSX. Товары сопоставляются по SKU/артикулу или по названию (номенклатуре). Неизвестные товары пропускаются.
+  </div>
+</div>
+
+{% if result %}
+<div class="card">
+  <h2>Результат загрузки</h2>
+  {% if result.ok %}
+    <div class="note info">
+      Загружено строк: <strong>{{ result.imported }}</strong> из {{ result.total_rows }}.
+      {% if result.skipped %} Пропущено: {{ result.skipped }}.{% endif %}
+    </div>
+    {% if result.unknown and result.unknown|length > 0 %}
+      <div class="note warn" style="margin-top:10px;">
+        Не найдены товары (пропущены): {{ result.unknown|join(", ") }}
+      </div>
+    {% endif %}
+  {% else %}
+    <div class="note danger">{{ result.error }}</div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="page-grid">
+  <div class="card">
+    <h2>История продаж</h2>
+    <div class="small" style="margin-bottom:12px;">
+      Нужные колонки (названия гибкие): <strong>Дата</strong>, <strong>SKU/Артикул/Номенклатура</strong>, <strong>Количество</strong>.
+    </div>
+    <form method="post" action="/import/sales" enctype="multipart/form-data">
+      <div style="margin-bottom:10px;">
+        <input type="file" name="file" accept=".csv,.xlsx,.xlsm,.xltx,.xltm" required>
+      </div>
+      <div style="margin-bottom:12px;">
+        <label class="small" style="display:block; margin-bottom:4px;">Режим загрузки</label>
+        <select name="mode" style="padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px; background:#fff;">
+          <option value="replace" selected>Заменить историю продаж</option>
+          <option value="append">Добавить к текущей истории</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" type="submit">Загрузить продажи</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Остатки / партии</h2>
+    <div class="small" style="margin-bottom:12px;">
+      Нужные колонки: <strong>SKU/Номенклатура</strong>, <strong>Количество/Остаток</strong>. Дополнительно: <strong>Дата поступления</strong>, <strong>Срок годности</strong>.
+    </div>
+    <form method="post" action="/import/inventory" enctype="multipart/form-data">
+      <div style="margin-bottom:10px;">
+        <input type="file" name="file" accept=".csv,.xlsx,.xlsm,.xltx,.xltm" required>
+      </div>
+      <div style="margin-bottom:12px;">
+        <label class="small" style="display:block; margin-bottom:4px;">Режим загрузки</label>
+        <select name="mode" style="padding:10px 12px; border-radius:8px; border:1px solid #d9d2c9; font-size:14px; background:#fff;">
+          <option value="replace" selected>Заменить остатки</option>
+          <option value="append">Добавить к текущим остаткам</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" type="submit">Загрузить остатки</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Товары в системе</h2>
+  <div class="small" style="margin-bottom:10px;">Загруженные строки сопоставляются с этими товарами.</div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>SKU</th><th>Название</th><th>Срок годности (дн.)</th></tr>
+      </thead>
+      <tbody>
+        {% for p in products %}
+        <tr>
+          <td>{{ p.sku_code }}</td>
+          <td>{{ p.name }}</td>
+          <td>{{ p.shelf_life_days }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
